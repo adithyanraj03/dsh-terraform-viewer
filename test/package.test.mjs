@@ -30,6 +30,8 @@ test('manifest is a DSH host+client bundle with the right identifiers', async ()
   assert.match(client, /dsh-terraform-viewer\/hcl/)
   assert.match(client, /dsh-terraform-viewer\/plan/)
   assert.match(client, /remote\.terraformViewer/)
+  assert.match(client, /sidebar\.right\.pane\.tab\.title/)
+  assert.match(client, /tfv-tab-title/)
 })
 
 test('icon and bundled core files are present and within design limits', async () => {

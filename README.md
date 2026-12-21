@@ -6,7 +6,7 @@ Terraform file previews for [DeepSeek Harness](https://github.com/deepseek-ai/de
 
 ## What it does
 
-- Click a `.tf`, `.tofu` or `.tfvars` file in the Files tree. It opens as **formatted, syntax-highlighted HCL** using Terraform's own formatter. The preview is read-only and never rewrites the file. The header shows the Terraform mark and says which Terraform version formatted it.
+- Click a `.tf`, `.tofu` or `.tfvars` file in the Files tree. It opens as **formatted, syntax-highlighted HCL** using Terraform's own formatter. The preview is read-only and never rewrites the file. The tab chip and preview header show the Terraform mark; the header says which Terraform version formatted it.
 - Click a `.tfplan` file. It opens with **Overview** and **Code** modes. Overview has clickable action counts, filters, search, destructive-first ordering, before/after attribute values, moved/imported/forgotten resources, drift, outputs and checks. Sensitive values stay masked until revealed one at a time.
 - **Code** shows a JSON plan as the sanitized plan model, so secrets hidden by Overview cannot reappear in Code. For a text plan it shows Terraform's text plan, where Terraform itself masks sensitive values.
 - **Compare** the current plan with another plan in the workspace from the Overview.
@@ -60,17 +60,17 @@ Text plan logs and JSON plans can still be opened through the workspace API; the
 
 ## Terraform version and downloads
 
-The default pinned version is **Terraform 1.17.3**. On first need the host half:
+The default pinned version is **Terraform 1.17.3**; OpenTofu's default is **1.13.12**. On first need the host half:
 
 1. uses an explicitly configured executable, then a matching Terraform on `PATH`;
 2. for an existing `.tfplan`, reads the writer's tool and version and requires that version;
-3. downloads the official HashiCorp release for the current OS/architecture into
-   `<DSH_HOME>/terraform-viewer/terraform/<version>/<platform>_<arch>/`;
-4. verifies the published SHA-256 checksum, extracts only the Terraform executable, and checks its version.
+3. downloads the official release for the current OS/architecture into
+   `<DSH_HOME>/terraform-viewer/terraform/<version>/<platform>_<arch>/` (or `tofu/<version>/...` for OpenTofu);
+4. verifies the published SHA-256 checksum, extracts only the executable, and checks its version.
 
 The download is shared by concurrent callers and does not use a `postinstall` script, a shell, admin rights, or `PATH` changes. On Windows, DSH's home can carry a Low mandatory integrity label; the managed version directory is raised to Medium so Terraform is allowed to write its temporary plan file. If a host policy still blocks plan-file writes, the runner falls back to Terraform's text plan output for that run.
 
-OpenTofu binary plans are supported when a `tofu` executable is already on `PATH` or `tofuPath` is set. OpenTofu is not auto-downloaded. Reading a binary plan still requires the matching provider schemas (normally the plan folder's `.terraform`); opening a plan does not run `init` for you, but **Run plan** does.
+OpenTofu binary plans also auto-download the exact writer version from `github.com/opentofu/opentofu/releases`, verified against `tofu_<version>_SHA256SUMS`. A system `tofu` on `PATH` or a configured `tofuPath` is used first when its version matches. **Run plan** still runs Terraform; OpenTofu is used for reading OpenTofu-written binary plans. Reading a binary plan still requires the matching provider schemas (normally the plan folder's `.terraform`); opening a plan does not run `init` for you, but **Run plan** does.
 
 ## Configuration
 
@@ -81,7 +81,8 @@ All fields are optional on the bundle row:
 | `terraformPath` | — | Explicit Terraform executable; takes priority over version selection. |
 | `tofuPath` | — | Explicit OpenTofu executable for `.tfplan` files written by OpenTofu. |
 | `terraformVersion` | `1.17.3` | Version used for formatting and new plans. |
-| `autoInstall` | `true` | Download a missing Terraform release; `false` only reports the missing tool. |
+| `tofuVersion` | `1.13.12` | OpenTofu version used when a plan does not name its writer version. |
+| `autoInstall` | `true` | Download a missing Terraform or OpenTofu release; `false` only reports the missing tool. |
 | `autoInit` | `true` | Run `init` before a **Run plan** when the module has no `.terraform` directory. |
 | `planArgs` | `[]` | Extra `terraform plan` arguments, e.g. `["-var-file=prod.tfvars"]`. Output redirection, state flags, `-chdir`, `-input`, and JSON mode are refused. |
 | `dataDir` | `<DSH_HOME>/terraform-viewer` | Where managed releases live. |
@@ -123,7 +124,7 @@ The host half registers one Typert remote (`terraformViewer`) and owns all files
 | `Terraform HCL` | `.tf`, `.tofu`, `.tfvars` | Formats on stdin, highlights HCL, offers **Run plan**. |
 | `Terraform plan` | `.tfplan`, `*.tfplan.json`, `*.tfplan.txt`, `*.plan.json`, `*.plan.txt` | Loads the plan by resource address; Overview / Code; Compare. |
 
-Verified on DSH 0.3.0-rc.4 (Windows 11, Node 22): preview dispatch from the Files tab, formatting with a managed Terraform 1.17.3, a binary plan read via `terraform show -json`, inline Run plan, and sanitized Code mode.
+Verified on DSH 0.3.0-rc.4 (Windows 11, Node 22): preview dispatch from the Files tab, formatting with a managed Terraform 1.17.3, a binary plan read via `terraform show -json`, an OpenTofu 1.13.1 plan read after its automatic download via `tofu show -json`, inline Run plan, sanitized Code mode, and the Terraform logo in both the tab chip and the preview header.
 
 ## License
 

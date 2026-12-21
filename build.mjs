@@ -39,7 +39,7 @@ const result = await build({
   format: 'cjs',
   platform: 'browser',
   target: 'es2022',
-  external: ['react'],
+  external: ['react', '@deepseek-ai/dsh-client-ui-primitives'],
   jsx: 'transform',
   jsxFactory: 'h',
   jsxFragment: 'React.Fragment',

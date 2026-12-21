@@ -210,5 +210,7 @@ export const CSS = `
 .tfv-doc-scroll:focus-visible { outline-offset: -2px; }
 .tfv-wrap .tfv-code-line { grid-template-columns: 36px minmax(0, 1fr); white-space: pre-wrap; }
 .tfv-wrap .tfv-code-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tfv-tab-title { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.tfv-tab-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .tfv-spinner { animation: none; } }
 `

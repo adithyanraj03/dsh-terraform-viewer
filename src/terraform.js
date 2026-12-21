@@ -25,6 +25,7 @@ import { inflateRawSync } from 'node:zlib'
 
 /** The default is pinned so a plan does not silently change tool version. */
 export const DEFAULT_TERRAFORM_VERSION = '1.17.3'
+export const DEFAULT_OPENTOFU_VERSION = '1.13.12'
 
 const SAFE_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 const MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024
@@ -62,6 +63,17 @@ export function managedTerraformPath(version, config = {}, env = process.env) {
   return join(
     dataDirectory(config, env),
     'terraform',
+    version,
+    `${platformName()}_${architectureName()}`,
+    exe,
+  )
+}
+
+export function managedTofuPath(version, config = {}, env = process.env) {
+  const exe = process.platform === 'win32' ? 'tofu.exe' : 'tofu'
+  return join(
+    dataDirectory(config, env),
+    'tofu',
     version,
     `${platformName()}_${architectureName()}`,
     exe,
@@ -408,7 +420,7 @@ export async function ensureTerraform(version, { config = {}, log = () => {} } =
   if (!SAFE_VERSION.test(version)) throw new Error(`invalid Terraform version: ${version}`)
   const destination = managedTerraformPath(version, config)
   if (await isExecutable(destination)) return destination
-  const key = `${dataDirectory(config)}|${version}`
+  const key = `${dataDirectory(config)}|terraform|${version}`
   let pending = installs.get(key)
   if (!pending) {
     pending = (async () => {
@@ -449,6 +461,55 @@ export async function ensureTerraform(version, { config = {}, log = () => {} } =
 }
 
 /**
+ * Downloads the matching official OpenTofu release into the plugin's data
+ * directory. OpenTofu is version-coupled to the binary plans it writes, so this
+ * uses the exact writer version and GitHub's published SHA-256 checksum list.
+ */
+export async function ensureOpenTofu(version, { config = {}, log = () => {} } = {}) {
+  if (!SAFE_VERSION.test(version)) throw new Error(`invalid OpenTofu version: ${version}`)
+  const destination = managedTofuPath(version, config)
+  if (await isExecutable(destination)) return destination
+  const key = `${dataDirectory(config)}|tofu|${version}`
+  let pending = installs.get(key)
+  if (!pending) {
+    pending = (async () => {
+      const osName = platformName()
+      const archName = architectureName()
+      const archive = `tofu_${version}_${osName}_${archName}.zip`
+      const base = `https://github.com/opentofu/opentofu/releases/download/v${version}`
+      log(`Downloading OpenTofu v${version} for ${osName}/${archName}…`)
+      const checksums = (await fetchBytes(`${base}/tofu_${version}_SHA256SUMS`, { label: 'OpenTofu checksum download' })).toString('utf8')
+      const wanted = checksums
+        .split(/\r?\n/)
+        .map((line) => line.trim().split(/\s+/))
+        .find((parts) => parts.length >= 2 && parts[1].replace(/^\*/, '') === archive)?.[0]
+      if (!wanted || !/^[a-f0-9]{64}$/i.test(wanted)) {
+        throw new Error(`OpenTofu v${version} has no published checksum for ${osName}/${archName}`)
+      }
+      log(`Checksum found; downloading ${archive}…`)
+      const zip = await fetchBytes(`${base}/${archive}`, { label: 'OpenTofu download', timeoutMs: 180_000 })
+      const actual = await sha256Buffer(zip)
+      if (actual.toLowerCase() !== wanted.toLowerCase()) {
+        throw new Error(`OpenTofu v${version} checksum mismatch (expected ${wanted}, got ${actual})`)
+      }
+      log('Checksum verified; extracting the OpenTofu executable…')
+      const exe = extractZipFile(zip, osName === 'windows' ? 'tofu.exe' : 'tofu')
+      if (!exe) throw new Error(`OpenTofu v${version} archive contained no tofu executable`)
+      await mkdir(dirname(destination), { recursive: true })
+      const temporary = `${destination}.${process.pid}.${Date.now()}.tmp`
+      await writeFile(temporary, exe, { mode: 0o755 })
+      if (process.platform !== 'win32') await chmod(temporary, 0o755)
+      await rename(temporary, destination)
+      await raiseManagedRuntimeIntegrity(dirname(destination), log)
+      log(`Installed OpenTofu v${version} in ${dirname(destination)}.`)
+      return destination
+    })().finally(() => installs.delete(key))
+    installs.set(key, pending)
+  }
+  return pending
+}
+
+/**
  * Resolve a Terraform (or, when available, OpenTofu) binary. With `exact`,
  * only the version that wrote a binary plan is accepted; the managed copy is
  * fetched when no matching system binary exists.
@@ -460,7 +521,11 @@ export async function resolveTerraform({
   config = {},
   log = () => {},
 } = {}) {
-  const wanted = version || config.terraformVersion || DEFAULT_TERRAFORM_VERSION
+  const preferredVersion =
+    flavor === 'opentofu'
+      ? config.tofuVersion || DEFAULT_OPENTOFU_VERSION
+      : config.terraformVersion || DEFAULT_TERRAFORM_VERSION
+  const wanted = version || preferredVersion
   if (wanted && !SAFE_VERSION.test(wanted)) throw new Error(`invalid Terraform version in config: ${wanted}`)
   const configured = flavor === 'opentofu' ? config.tofuPath : config.terraformPath
   if (typeof configured === 'string' && configured.trim()) {
@@ -483,7 +548,17 @@ export async function resolveTerraform({
   }
 
   if (flavor === 'opentofu') {
-    throw new Error('No OpenTofu binary was found. Install `tofu` or set tofuPath; automatic OpenTofu downloads are not enabled in this version.')
+    const managed = managedTofuPath(wanted, config)
+    if (await isExecutable(managed)) {
+      await raiseManagedRuntimeIntegrity(dirname(managed), log)
+      return { cmd: managed, name: 'tofu', version: wanted, managed: true }
+    }
+    if (config.autoInstall === false) {
+      throw new Error(`OpenTofu v${wanted} is needed but is not installed in the plugin's data folder, and autoInstall is off.`)
+    }
+    const installed = await ensureOpenTofu(wanted, { config, log })
+    await raiseManagedRuntimeIntegrity(dirname(installed), log)
+    return { cmd: installed, name: 'tofu', version: wanted, managed: true }
   }
 
   if (version || exact) {

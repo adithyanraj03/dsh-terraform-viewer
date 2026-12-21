@@ -4,6 +4,16 @@ import { CSS } from './styles.js'
 const h = React.createElement
 const { useState, useEffect, useMemo, useRef, useDeferredValue } = React
 
+// The document-preview tab type owns the chip title for every file preview.
+// We wrap only its title component, keeping the shipped FileTypeIcon for every
+// non-Terraform file and replacing the icon only for the files this plugin owns.
+let DshPrimitives = null
+try {
+  DshPrimitives = require('@deepseek-ai/dsh-client-ui-primitives')
+} catch {
+  DshPrimitives = null
+}
+
 const TAB_TYPE = 'dsh-terraform-viewer:tab'
 const TAB_KIND = 'terraform-viewer'
 
@@ -167,6 +177,34 @@ function TerraformLogo({ size = 18 }) {
       fill: 'currentColor',
       d: 'M1.44 0v7.575l6.561 3.79V3.787zm21.12 4.227l-6.561 3.791v7.574l6.56-3.787zM8.72 4.23v7.575l6.561 3.787V8.018zm0 8.405v7.575L15.28 24v-7.578z',
     }),
+  )
+}
+
+const TERRAFORM_TAB_TITLE = /(?:\.(?:tf|tofu|tfvars|tfplan)|\.(?:tfplan|plan)\.(?:json|txt))$/i
+
+/**
+ * The document-preview tab type shares one title component for every file
+ * preview. Keep its shipped file-type icon for everything else; use the
+ * Terraform mark for files this plugin previews (their DSH icon is otherwise
+ * just the generic page).
+ */
+function DocumentTabTitle(props) {
+  const tab = props?.useTabInfo ? props.useTabInfo().tab : undefined
+  const title = String(tab?.title ?? '')
+  if (TERRAFORM_TAB_TITLE.test(title)) {
+    return h(
+      'span',
+      { className: 'tfv-tab-title' },
+      h(TerraformLogo, { size: 16 }),
+      h('span', { className: 'tfv-tab-title-text' }, title),
+    )
+  }
+  const FileIcon = DshPrimitives?.FileTypeIcon
+  return h(
+    'span',
+    { className: 'tfv-tab-title' },
+    FileIcon ? h(FileIcon, { path: title, size: 16 }) : null,
+    h('span', { className: 'tfv-tab-title-text' }, title),
   )
 }
 
@@ -2387,6 +2425,18 @@ async function apply(ctx) {
       `terraform-viewer: ${preview.id} body`,
     )
   }
+  ctx.effect(
+    () =>
+      ctx.slots.register(
+        {
+          name: 'sidebar.right.pane.tab.title',
+          key: '@deepseek-ai/dsh-client-ui-sidebar-documentpreview',
+          priority: -10,
+        },
+        DocumentTabTitle,
+      ),
+    'terraform-viewer: Terraform document tab title',
+  )
 }
 
 export { apply, inject }

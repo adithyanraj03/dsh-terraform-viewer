@@ -8,6 +8,8 @@ import {
   extractZipFile,
   formatHcl,
   managedTerraformPath,
+  managedTofuPath,
+  resolveTerraform,
   runCommand,
   validatePlanArgs,
 } from '../src/terraform.js'
@@ -85,4 +87,13 @@ test('formatHcl uses the managed Terraform formatter without touching a file', {
   const result = await formatHcl(source)
   assert.match(result.text, /input\s+=\s+"hello"/)
   assert.equal(result.version, DEFAULT_TERRAFORM_VERSION)
+})
+
+const managedTofuInstalled = existsSync(managedTofuPath('1.13.1'))
+
+test('resolveTerraform uses the managed exact OpenTofu writer version', { skip: !managedTofuInstalled }, async () => {
+  const result = await resolveTerraform({ flavor: 'opentofu', version: '1.13.1', exact: true })
+  assert.equal(result.name, 'tofu')
+  assert.equal(result.version, '1.13.1')
+  assert.match(result.cmd, /[\\/]tofu[\\/]1\.13\.1[\\/]/)
 })
