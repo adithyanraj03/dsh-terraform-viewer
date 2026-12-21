@@ -11,6 +11,8 @@
 
 A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) plugin for Terraform files in the Files tab's right-sidebar document preview — formatted HCL, an edit mode, and `.tfplan` review, without a separate workspace tab.
 
+[Project site](https://adithyanraj03.github.io/dsh-terraform-viewer/) · [GitHub source](https://github.com/adithyanraj03/dsh-terraform-viewer)
+
 ![Terraform plan overview in the dsh Files preview](assets/preview-plan.png)
 
 ## What it does
