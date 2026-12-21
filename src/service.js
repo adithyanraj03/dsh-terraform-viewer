@@ -24,6 +24,7 @@ import {
 import {
   findBlocks,
   readTf,
+  saveTf,
   resolveInRoot,
   scanWorkspace,
   toPosix,
@@ -83,6 +84,11 @@ export function createService({
   async function readTfFile(sessionId, relativePath) {
     const root = await rootFor(sessionId)
     return readTf(root, relativePath)
+  }
+
+  async function writeTfFile(sessionId, relativePath, text) {
+    const root = await rootFor(sessionId)
+    return saveTf(root, relativePath, text)
   }
 
   async function readPlan(sessionId, relativePath) {
@@ -310,6 +316,7 @@ export function createService({
   return {
     workspace,
     readTf: readTfFile,
+    saveTf: writeTfFile,
     readPlan,
     detail,
     outputs,

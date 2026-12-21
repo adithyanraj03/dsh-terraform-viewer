@@ -139,6 +139,25 @@ test('readTf and blockMatches work, and paths cannot escape the workspace', asyn
   }
 })
 
+test('saveTf edits HCL-family files in the workspace and refuses other targets', async () => {
+  const root = await workspaceWithFixtures()
+  const service = serviceFor(root)
+  try {
+    const next = 'variable "env" {\n  type = string\n}\n'
+    const beforeSave = (await service.readTf('s1', 'main.tf')).text
+    const saved = await service.saveTf('s1', 'main.tf', next)
+    assert.equal(saved.path, 'main.tf')
+    const afterSave = (await service.readTf('s1', 'main.tf')).text
+    assert.equal(afterSave.replaceAll('\r\n', '\n'), next)
+    if (beforeSave.includes('\r\n')) assert.ok(afterSave.includes('\r\n'))
+    await assert.rejects(() => service.saveTf('s1', 'plan.json', '{}'), /only \.tf, \.tofu and \.tfvars/)
+    await assert.rejects(() => service.saveTf('s1', '../escape.tf', 'x'), /outside the workspace/)
+  } finally {
+    service.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('findBlocks follows a local module source', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tfv-module-'))
   try {

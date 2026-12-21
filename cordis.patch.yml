@@ -5,14 +5,11 @@
 # Config (all optional):
 #   terraformPath        explicit terraform executable; overrides auto-selection
 #   tofuPath             explicit tofu executable for OpenTofu binary plans
-#   terraformVersion     version used for new plans (default 1.17.3)
+#   terraformVersion     version used for HCL formatting (default 1.17.3)
 #   tofuVersion          OpenTofu version for binary plans without a declared writer (default 1.13.12)
 #   autoInstall          false: never download Terraform or OpenTofu automatically
-#   autoInit             false: never run `terraform init` before a plan
-#   planArgs             extra `plan` arguments, e.g. ["-var-file=prod.tfvars"]
 #   dataDir              where managed Terraform releases are kept
 #   showTimeoutMs        60 s by default
-#   planTimeoutMs        15 min by default
 - insert:
     - id: dsh-terraform-viewer
       name: 'dsh-terraform-viewer'

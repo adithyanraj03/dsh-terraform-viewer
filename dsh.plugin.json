@@ -2,7 +2,7 @@
   "id": "dsh-terraform-viewer",
   "version": "0.1.0",
   "main": "./src/index.js",
-  "description": "Formatted Terraform file previews for the dsh Files tab: .tf and .tfvars HCL, .tfplan overview and code modes, comparison, and inline plan runs.",
+  "description": "Formatted, editable Terraform previews for the dsh Files tab: .tf and .tfvars HCL, .tfplan overview and code modes, and comparison.",
   "engines": {
     "dsh": ">=0.3.0-rc.4"
   },

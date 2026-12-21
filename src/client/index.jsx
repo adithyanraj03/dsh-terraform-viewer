@@ -1,5 +1,30 @@
 import * as React from 'react'
 import { CSS } from './styles.js'
+import { Compartment, EditorState } from '@codemirror/state'
+import {
+  EditorView,
+  drawSelection,
+  dropCursor,
+  highlightActiveLine,
+  keymap,
+  lineNumbers,
+} from '@codemirror/view'
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import {
+  HighlightStyle,
+  StreamLanguage,
+  bracketMatching,
+  indentUnit,
+  syntaxHighlighting,
+} from '@codemirror/language'
+import {
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  completionKeymap,
+} from '@codemirror/autocomplete'
+import { search, searchKeymap } from '@codemirror/search'
+import { tags } from '@lezer/highlight'
 
 const h = React.createElement
 const { useState, useEffect, useMemo, useRef, useDeferredValue } = React
@@ -13,9 +38,6 @@ try {
 } catch {
   DshPrimitives = null
 }
-
-const TAB_TYPE = 'dsh-terraform-viewer:tab'
-const TAB_KIND = 'terraform-viewer'
 
 const ACTION_ORDER = {
   delete: 0,
@@ -58,6 +80,7 @@ const REASON_TEXT = {
 const REMOTE_METHODS = [
   ['workspace', ['sessionId']],
   ['readTf', ['sessionId', 'path']],
+  ['saveTf', ['sessionId', 'path', 'text']],
   ['readPlan', ['sessionId', 'path']],
   ['detail', ['planId', 'index', 'drift', 'reveals']],
   ['outputs', ['planId', 'reveals']],
@@ -153,14 +176,6 @@ function rowSearchText(row) {
     .filter(Boolean)
     .join(' ')
     .toLowerCase()
-}
-
-function withLimit(list, limit, showAll) {
-  return showAll ? list : list.slice(0, limit)
-}
-
-function TerraformIcon() {
-  return h(TerraformLogo, { size: 16 })
 }
 
 function TerraformLogo({ size = 18 }) {
@@ -329,29 +344,6 @@ function PageBar({ title, sub, onBack, onReload, reloadLabel = 'Reload' }) {
 
 function CenterMessage({ children }) {
   return h('div', { className: 'tfv-center' }, children)
-}
-
-function JobBlock({ job }) {
-  const running = job.state === 'running'
-  return h(
-    'div',
-    { className: 'tfv-job' },
-    h(
-      'div',
-      { className: 'tfv-job-msg', role: 'status' },
-      running ? h(Spinner) : null,
-      h('span', { className: job.state === 'error' ? 'tfv-error' : '' }, job.message || 'Working…'),
-    ),
-    job.error ? h('div', { className: 'tfv-error' }, job.error) : null,
-    job.log && job.log.length
-      ? h(
-          'details',
-          { open: job.state === 'error' },
-          h('summary', { className: 'tfv-smallcaps' }, `Log (${job.log.length})`),
-          h('pre', { className: 'tfv-log' }, job.log.join('\n')),
-        )
-      : null,
-  )
 }
 
 function ValueBlock({ value, hidden, unknown, encoded }) {
@@ -779,25 +771,6 @@ function Diagnostics({ diagnostics }) {
   ))
 }
 
-function AttrValuePair({ before, after, maskedBefore, maskedAfter, afterUnknown, encoded }) {
-  return h(
-    'div',
-    { className: 'tfv-attr-vals' },
-    h(
-      'div',
-      { className: 'tfv-val-wrap' },
-      h('span', { className: 'tfv-val-label' }, 'before'),
-      h(ValueBlock, { value: before, hidden: maskedBefore, encoded }),
-    ),
-    h(
-      'div',
-      { className: 'tfv-val-wrap after' },
-      h('span', { className: 'tfv-val-label' }, 'after'),
-      h(ValueBlock, { value: after, hidden: maskedAfter, unknown: afterUnknown, encoded }),
-    ),
-  )
-}
-
 function PlanView({ info, snapshot, call, sessionId, onBack, onOpenTf, onReload, onComparePlan, hideBar = false }) {
   const [filter, setFilter] = useState(null)
   const [query, setQuery] = useState('')
@@ -1080,33 +1053,6 @@ function CompareView({ planInfo, compareState, onBackToPlan, onBackHome, onRetry
   )
 }
 
-function TfPage({ state, onBack, onRetry }) {
-  if (state.status === 'loading') {
-    return h(
-      'div',
-      { className: 'tfv-page' },
-      h(PageBar, { title: baseName(state.path), sub: 'Reading .tf file…', onBack }),
-      h(CenterMessage, null, h(Spinner)),
-    )
-  }
-  if (state.status === 'error') {
-    return h(
-      'div',
-      { className: 'tfv-page' },
-      h(PageBar, { title: baseName(state.path), sub: 'Terraform source', onBack }),
-      h(
-        CenterMessage,
-        null,
-        h('strong', null, 'Could not read this Terraform file'),
-        h('div', { className: 'tfv-error' }, state.error),
-        h('button', { type: 'button', className: 'tfv-btn', onClick: onRetry }, 'Try again'),
-      ),
-    )
-  }
-  if (state.status !== 'ready' || !state.doc) return null
-  return h(TfView, { doc: state.doc, targetLine: state.targetLine, onBack })
-}
-
 function hclTokens(line) {
   const re = /("(?:\\.|[^"\\])*"|#.*$|\/\/.*$|\b(?:resource|data|module|variable|output|provider|terraform|locals|for_each|count|depends_on|lifecycle|dynamic|content|provisioner|connection|source|version|required_version|required_providers|backend|true|false|null)\b|\b\d+(?:\.\d+)?\b)/g
   const out = []
@@ -1162,578 +1108,178 @@ function CodeLines({ text, language = 'hcl' }) {
   )
 }
 
-function TfView({ doc, targetLine, onBack }) {
-  const [line, setLine] = useState(targetLine || 1)
-  const codeRef = useRef(null)
+const HCL_KEYWORDS = [
+  'resource', 'data', 'module', 'variable', 'output', 'locals', 'provider',
+  'terraform', 'backend', 'required_providers', 'required_version', 'lifecycle',
+  'dynamic', 'depends_on', 'count', 'for_each', 'source', 'version', 'type',
+  'default', 'description', 'sensitive', 'nullable', 'validation', 'precondition',
+  'postcondition', 'condition', 'error_message', 'for', 'in', 'if', 'jsonencode',
+  'templatefile', 'file', 'filebase64', 'lookup', 'merge', 'concat', 'tomap',
+  'tolist', 'toset', 'try', 'can', 'each', 'self', 'path',
+]
+const HCL_COMPLETION_OPTIONS = HCL_KEYWORDS.map((label) => ({ label, type: 'keyword' }))
+
+const hclLanguage = StreamLanguage.define({
+  startState: () => ({}),
+  token(stream) {
+    if (stream.eatSpace()) return null
+    if (stream.peek() === '#') {
+      stream.skipToEnd()
+      return 'comment'
+    }
+    if (stream.match('//')) {
+      stream.skipToEnd()
+      return 'comment'
+    }
+    if (stream.match(/"(?:\\.|[^"\\])*"/)) return 'string'
+    if (stream.match(/\b\d+(?:\.\d+)?\b/)) return 'number'
+    if (stream.match(/[A-Za-z_][\w-]*/)) {
+      const word = stream.current()
+      if (word === 'true' || word === 'false' || word === 'null') return 'atom'
+      return HCL_KEYWORDS.includes(word) ? 'keyword' : 'variableName'
+    }
+    stream.next()
+    return null
+  },
+  languageData: { commentTokens: { line: '#' } },
+})
+
+const hclHighlightStyle = HighlightStyle.define([
+  { tag: tags.keyword, color: 'var(--tfv-brand, #4c86d9)' },
+  { tag: tags.string, color: 'var(--tfv-change, #b7791f)' },
+  { tag: tags.comment, color: 'var(--tfv-muted, #888)', fontStyle: 'italic' },
+  { tag: tags.number, color: 'var(--tfv-add, #3c9a5f)' },
+  { tag: tags.atom, color: 'var(--tfv-brand, #4c86d9)' },
+])
+
+const hclEditorTheme = EditorView.theme({
+  '&': {
+    height: '100%',
+    backgroundColor: 'transparent',
+    color: 'var(--dsw-alias-label-primary, inherit)',
+  },
+  '.cm-scroller': {
+    fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace',
+    fontSize: '12px',
+    lineHeight: '1.55',
+    overflow: 'auto',
+  },
+  '.cm-content': {
+    padding: '6px 0 16px',
+    caretColor: 'var(--dsw-alias-label-primary, inherit)',
+  },
+  '.cm-line': { padding: '0 10px 0 6px' },
+  '.cm-gutters': {
+    backgroundColor: 'transparent',
+    border: 'none',
+    color: 'var(--tfv-muted, #888)',
+    paddingLeft: '4px',
+  },
+  '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, currentColor 4%, transparent)' },
+  '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--dsw-alias-label-primary, inherit)' },
+  '&.cm-focused': { outline: 'none' },
+  '.cm-tooltip': {
+    backgroundColor: 'var(--dsw-alias-bg-overlay, #222)',
+    color: 'var(--dsw-alias-label-primary, inherit)',
+    border: '1px solid var(--tfv-border, #555)',
+  },
+  '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+    backgroundColor: 'var(--tfv-brand, #4c86d9)',
+    color: 'var(--dsw-alias-label-primary-foreground, #fff)',
+  },
+  '.cm-selectionBackground': { backgroundColor: 'color-mix(in srgb, var(--tfv-brand, #4c86d9) 30%, transparent) !important' },
+  '&.cm-focused .cm-selectionBackground': { backgroundColor: 'color-mix(in srgb, var(--tfv-brand, #4c86d9) 36%, transparent) !important' },
+  '.cm-matchingBracket': { backgroundColor: 'color-mix(in srgb, var(--tfv-brand, #4c86d9) 22%, transparent)' },
+})
+
+function hclCompletions(context) {
+  const word = context.matchBefore(/[A-Za-z_][\w-]*$/)
+  if (!word || (word.from === word.to && !context.explicit)) return null
+  return { from: word.from, options: HCL_COMPLETION_OPTIONS, validFor: /^[\w-]*$/ }
+}
+
+/**
+ * CodeMirror 6 editor for HCL drafts. CodeMirror supplies the bracket
+ * auto-closing/matching, history, indentation and completion popup; grammar
+ * colors come from the same token classes as the read-only preview.
+ */
+function HclEditor({ value, onChange, onSave, wrap }) {
+  const hostRef = useRef(null)
+  const viewRef = useRef(null)
+  const wrapRef = useRef(null)
+  const onChangeRef = useRef(onChange)
+  const onSaveRef = useRef(onSave)
+
   useEffect(() => {
-    setLine(targetLine || 1)
-  }, [targetLine, doc.path])
+    onChangeRef.current = onChange
+    onSaveRef.current = onSave
+  })
+
   useEffect(() => {
-    const el = codeRef.current?.querySelector(`[data-line="${line}"]`)
-    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center' })
-  }, [line, doc.path])
-  const lines = doc.text.split(/\r?\n/)
-  return h(
-    'div',
-    { className: 'tfv-page' },
-    h(PageBar, { title: baseName(doc.path), sub: `Read-only · ${lines.length} lines · ${doc.path}`, onBack }),
-    doc.outline?.length
-      ? h(
-          'details',
-          { className: 'tfv-outline' },
-          h('summary', null, `Outline (${doc.outline.length})`),
-          h(
-            'div',
-            { className: 'tfv-outline-list' },
-            doc.outline.map((item, index) =>
-              h(
-                'button',
-                { key: `${item.line}:${index}`, type: 'button', className: 'tfv-outline-item', onClick: () => setLine(item.line) },
-                h('span', null, item.label),
-                h('span', { className: 'tfv-outline-line' }, String(item.line)),
-              ),
-            ),
-          ),
-        )
-      : null,
-    h(
-      'div',
-      { className: 'tfv-code-area', ref: codeRef },
-      lines.map((text, index) => {
-        const number = index + 1
-        return h(
-          'div',
-          { key: number, 'data-line': number, className: `tfv-code-line${number === line ? ' active' : ''}` },
-          h('span', { className: 'tfv-line-no', 'aria-hidden': 'true' }, number),
-          h('span', { className: 'tfv-code-text' }, hclTokens(text)),
-        )
-      }),
-    ),
-  )
-}
-
-function RunPanel({ module, snap, varFile, setVarFile, job, onRun, onCancelJob, onCloseRun }) {
-  const running = job?.state === 'running'
-  const tfvars = (snap.tfvarsFiles || []).filter((file) => dirName(file.path) === module.dir)
-  const display = module.dir === '.' ? snap.name : module.dir
-  return h(
-    'div',
-    { className: 'tfv-run' },
-    h(
-      'div',
-      { className: 'tfv-run-title' },
-      h('span', null, `Plan ${display}`),
-      !running ? h('button', { type: 'button', className: 'tfv-link-btn', onClick: onCloseRun }, 'Close') : null,
-    ),
-    h(
-      'div',
-      { className: 'tfv-run-desc' },
-      running ? 'Terraform is running in this folder.' : module.initialized ? 'Ready to plan this folder.' : 'Terraform will initialise this folder first.' + (snap.runtime?.autoInit === false ? ' (auto-init is off in config)' : ''),
-    ),
-    h('label', { className: 'tfv-label', htmlFor: 'tfv-var-file' }, 'Variable file (optional)'),
-    h(
-      'select',
-      {
-        id: 'tfv-var-file',
-        className: 'tfv-select',
-        value: varFile,
-        disabled: running,
-        onChange: (event) => setVarFile(event.target.value),
-      },
-      h('option', { value: '' }, 'Terraform defaults'),
-      tfvars.map((file) => h('option', { key: file.path, value: file.path }, baseName(file.path))),
-    ),
-    h(
-      'div',
-      { className: 'tfv-run-actions' },
-      h(
-        'button',
-        { type: 'button', className: 'tfv-btn main', disabled: running, onClick: () => onRun(module.dir, varFile) },
-        running ? 'Planning…' : 'Run plan',
-      ),
-      running ? h('button', { type: 'button', className: 'tfv-btn', onClick: onCancelJob }, 'Cancel') : null,
-    ),
-    job ? h(JobBlock, { job }) : null,
-  )
-}
-
-function HomeView({
-  snap,
-  snapStatus,
-  snapError,
-  onRefresh,
-  onOpenTf,
-  onOpenPlan,
-  runChoice,
-  onSelectRunModule,
-  varFile,
-  setVarFile,
-  job,
-  onRun,
-  onCancelJob,
-  onCloseRun,
-}) {
-  const [query, setQuery] = useState('')
-  const [showAll, setShowAll] = useState(false)
-  const q = query.trim().toLowerCase()
-  const tfFiles = (snap.tfFiles || []).filter((file) => !q || file.path.toLowerCase().includes(q))
-  const planFiles = (snap.planFiles || []).filter((file) => !q || file.path.toLowerCase().includes(q))
-  const running = job?.state === 'running'
-  const module = runChoice === null ? null : (snap.modules || []).find((item) => item.dir === runChoice)
-  const tfVisible = withLimit(tfFiles, 150, showAll)
-  const planVisible = withLimit(planFiles, 150, showAll)
-  return h(
-    'div',
-    { className: 'tfv-page' },
-    h(
-      'div',
-      { className: 'tfv-bar' },
-      h('div', { className: 'tfv-bar-main' }, h('div', { className: 'tfv-bar-title' }, 'Terraform'), h('div', { className: 'tfv-bar-sub' }, snap.name)),
-      h('button', { type: 'button', className: 'tfv-icon-btn', title: 'Refresh workspace', 'aria-label': 'Refresh workspace', onClick: onRefresh }, '↻'),
-    ),
-    h(
-      'div',
-      { className: 'tfv-scroll' },
-      h(
-        'div',
-        { className: 'tfv-welcome' },
-        h('h2', null, snap.name),
-        h('p', { className: 'tfv-url', title: snap.root }, snap.root),
-        snapStatus === 'refreshing' ? h('div', { className: 'tfv-meta-line' }, h(Spinner), ' Refreshing…') : null,
-      ),
-      snapError ? h('div', { className: 'tfv-callout error' }, snapError) : null,
-      snap.truncated ? h('div', { className: 'tfv-callout warn' }, 'The file list was capped. Some nested files may not appear here.') : null,
-      snap.modules?.length
-        ? h(
-            'section',
-            { className: 'tfv-section' },
-            h('div', { className: 'tfv-section-head' }, 'Modules ', h('span', { className: 'tfv-count' }, snap.modules.length)),
-            snap.modules.map((item) =>
-              h(
-                'div',
-                { key: item.dir, className: 'tfv-module' },
-                h(
-                  'div',
-                  { className: 'tfv-module-head' },
-                  h(
-                    'div',
-                    { className: 'tfv-module-text' },
-                    h('span', { className: 'tfv-module-name' }, item.dir === '.' ? snap.name : item.dir),
-                    h('span', { className: 'tfv-module-sub' }, `${item.tfFiles.length} .tf ${item.tfFiles.length === 1 ? 'file' : 'files'} · ${item.initialized ? 'initialised' : 'not initialised'}`),
-                  ),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'tfv-btn small',
-                      disabled: running,
-                      onClick: () => onSelectRunModule(item.dir),
-                    },
-                    'Plan…',
-                  ),
-                ),
-              ),
-            ),
-          )
-        : null,
-      module
-        ? h(RunPanel, {
-            module,
-            snap,
-            varFile,
-            setVarFile,
-            job,
-            onRun,
-            onCancelJob,
-            onCloseRun,
-          })
-        : null,
-      h(
-        'div',
-        { className: 'tfv-section' },
-        h('input', {
-          type: 'search',
-          className: 'tfv-search',
-          'aria-label': 'Filter Terraform files and plans',
-          placeholder: 'Filter .tf files and plans…',
-          value: query,
-          onChange: (event) => setQuery(event.target.value),
-        }),
-        h('div', { className: 'tfv-section-head' }, 'Terraform files ', h('span', { className: 'tfv-count' }, tfFiles.length)),
-        tfFiles.length === 0
-          ? h('div', { className: 'tfv-empty' }, q ? 'No .tf files match this filter.' : 'No .tf files in this workspace.')
-          : tfVisible.map((file) =>
-              h(
-                'button',
-                { key: file.path, type: 'button', className: 'tfv-file', onClick: () => onOpenTf(file.path) },
-                h('span', { className: 'tfv-file-glyph' }, 'TF'),
-                h(
-                  'span',
-                  { className: 'tfv-file-main' },
-                  h('span', { className: 'tfv-file-name' }, baseName(file.path)),
-                  dirName(file.path) !== '.' ? h('span', { className: 'tfv-file-dir' }, dirName(file.path)) : null,
-                ),
-              ),
-            ),
-        tfFiles.length > tfVisible.length
-          ? h('button', { type: 'button', className: 'tfv-link-btn tfv-more-btn', onClick: () => setShowAll(true) }, `Show all ${tfFiles.length} .tf files`)
-          : null,
-      ),
-      h(
-        'div',
-        { className: 'tfv-section' },
-        h('div', { className: 'tfv-section-head' }, 'Plans ', h('span', { className: 'tfv-count' }, planFiles.length)),
-        planFiles.length === 0
-          ? h('div', { className: 'tfv-empty' }, q ? 'No plan files match this filter.' : 'No .tfplan or plan-like files in this workspace.')
-          : planVisible.map((file) =>
-              h(
-                'button',
-                { key: file.path, type: 'button', className: 'tfv-file', onClick: () => onOpenPlan(file.path) },
-                h('span', { className: 'tfv-file-glyph plan' }, 'P'),
-                h(
-                  'span',
-                  { className: 'tfv-file-main' },
-                  h('span', { className: 'tfv-file-name' }, baseName(file.path)),
-                  dirName(file.path) !== '.' ? h('span', { className: 'tfv-file-dir' }, dirName(file.path)) : null,
-                ),
-              ),
-            ),
-        planFiles.length > planVisible.length
-          ? h('button', { type: 'button', className: 'tfv-link-btn tfv-more-btn', onClick: () => setShowAll(true) }, `Show all ${planFiles.length} plan files`)
-          : null,
-      ),
-      h(
-        'div',
-        { className: 'tfv-footer' },
-        h('div', null, `Terraform ${snap.runtime?.pinnedVersion || '?'} pinned · ${snap.runtime?.autoInstall !== false ? 'auto-install on first need' : 'auto-install off'}`),
-        snap.runtime?.systemVersion ? h('div', null, `System Terraform ${snap.runtime.systemVersion}`) : null,
-        h('div', null, 'Plan runs never apply. .tf files are read-only here.'),
-      ),
-    ),
-  )
-}
-
-function makeTerraformTab(ctx) {
-  const call = makeCall(ctx)
-  return function TerraformViewerTab(props) {
-    const sessionId = props?.sessionId ?? props?.scope?.sessionId ?? ''
-    const [snap, setSnap] = useState(null)
-    const [snapStatus, setSnapStatus] = useState('loading')
-    const [snapError, setSnapError] = useState('')
-    const [refreshKey, setRefreshKey] = useState(0)
-    const [view, setView] = useState({ type: 'home' })
-    const [tfState, setTfState] = useState({ status: 'idle' })
-    const [planState, setPlanState] = useState({ status: 'idle' })
-    const [compareState, setCompareState] = useState({ status: 'idle' })
-    const [job, setJob] = useState(null)
-    const [runChoice, setRunChoice] = useState(null)
-    const [varFile, setVarFile] = useState('')
-    const tfSeq = useRef(0)
-    const planSeq = useRef(0)
-
-    // A different session is a different workspace: drop view state, keep the
-    // previewed data off screen until the new workspace snapshot arrives.
-    useEffect(() => {
-      setSnap(null)
-      setSnapStatus('loading')
-      setSnapError('')
-      setView({ type: 'home' })
-      setTfState({ status: 'idle' })
-      setPlanState({ status: 'idle' })
-      setCompareState({ status: 'idle' })
-      setJob(null)
-      setRunChoice(null)
-      setVarFile('')
-      tfSeq.current += 1
-      planSeq.current += 1
-    }, [sessionId])
-
-    useEffect(() => {
-      let live = true
-      if (!sessionId) {
-        setSnapError('No session is selected.')
-        setSnapStatus('error')
-        return undefined
-      }
-      setSnapError('')
-      setSnapStatus('refreshing')
-      call('workspace', sessionId).then(
-        (next) => {
-          if (!live) return
-          setSnap(next)
-          setSnapStatus('ready')
-        },
-        (error) => {
-          if (!live) return
-          setSnapError(messageOf(error))
-          setSnapStatus('error')
-        },
-      )
-      return () => {
-        live = false
-      }
-    }, [sessionId, refreshKey, call])
-
-    // If a refresh failed but we already have a snapshot, keep the old lists
-    // visible and show the error as a callout instead of blanking the tab.
-
-    useEffect(() => {
-      if (!job?.jobId || job.state !== 'running') return undefined
-      let cancelled = false
-      let timer
-      const jobId = job.jobId
-      const tick = async () => {
-        try {
-          const next = await call('planJob', jobId)
-          if (cancelled) return
-          if (next.state === 'running') {
-            setJob((current) => (current && current.jobId === next.id ? next : current))
-            timer = setTimeout(tick, 700)
-            return
-          }
-          setJob((current) => (current && current.jobId === next.id ? next : current))
-          if (next.state === 'done' && next.result?.info) {
-            setPlanState({ status: 'ready', info: next.result.info, path: undefined })
-            setCompareState({ status: 'idle' })
-            setRunChoice(null)
-            setVarFile('')
-            setView({ type: 'plan' })
-            setJob(null)
-            setRefreshKey((value) => value + 1)
-          }
-        } catch (error) {
-          if (!cancelled) {
-            setJob((current) =>
-              current && current.jobId === jobId
-                ? { ...current, state: 'error', message: 'The plan job could not be checked.', error: messageOf(error) }
-                : current,
-            )
-          }
-        }
-      }
-      timer = setTimeout(tick, 350)
-      return () => {
-        cancelled = true
-        clearTimeout(timer)
-      }
-    }, [job?.jobId, job?.state, call, sessionId])
-
-    function closePlanQuietly(info) {
-      if (info?.id) call('closePlan', info.id).catch(() => {})
-    }
-
-    function closeCompareQuietly() {
-      if (compareState?.bInfo?.id) call('closePlan', compareState.bInfo.id).catch(() => {})
-    }
-
-    function goHome() {
-      tfSeq.current += 1
-      planSeq.current += 1
-      closePlanQuietly(planState.info)
-      closeCompareQuietly()
-      setView({ type: 'home' })
-      setTfState({ status: 'idle' })
-      setPlanState({ status: 'idle' })
-      setCompareState({ status: 'idle' })
-    }
-
-    async function openTf(path, targetLine = 1) {
-      const ticket = ++tfSeq.current
-      setView({ type: 'tf' })
-      setTfState({ status: 'loading', path, targetLine })
-      try {
-        const doc = await call('readTf', sessionId, path)
-        if (ticket !== tfSeq.current) return
-        setTfState({ status: 'ready', doc, targetLine })
-      } catch (error) {
-        if (ticket !== tfSeq.current) return
-        setTfState({ status: 'error', path, targetLine, error: messageOf(error) })
-      }
-    }
-
-    async function openPlan(path) {
-      const ticket = ++planSeq.current
-      closePlanQuietly(planState.info)
-      closeCompareQuietly()
-      setCompareState({ status: 'idle' })
-      setView({ type: 'plan' })
-      setPlanState({ status: 'loading', path })
-      try {
-        const info = await call('readPlan', sessionId, path)
-        if (ticket !== planSeq.current) return
-        setPlanState({ status: 'ready', info, path })
-      } catch (error) {
-        if (ticket !== planSeq.current) return
-        setPlanState({ status: 'error', path, error: messageOf(error) })
-      }
-    }
-
-    async function compareWith(info, path) {
-      setCompareState({ status: 'loading', bPath: path })
-      setView({ type: 'compare' })
-      try {
-        const bInfo = await call('readPlan', sessionId, path)
-        const comparison = await call('compare', info.id, bInfo.id)
-        setCompareState({ status: 'ready', ...comparison, bInfo })
-      } catch (error) {
-        setCompareState({ status: 'error', bPath: path, error: messageOf(error) })
-      }
-    }
-
-    async function beginPlan(moduleDir, chosenVarFile) {
-      if (job?.state === 'running') return
-      const pending = { state: 'running', jobId: null, message: 'Starting the plan…', log: [] }
-      setJob(pending)
-      try {
-        const started = await call('startPlan', sessionId, moduleDir, chosenVarFile || '')
-        setJob((current) =>
-          current === pending
-            ? { ...pending, jobId: started.jobId, state: started.state || 'running', message: started.message || pending.message }
-            : current,
-        )
-      } catch (error) {
-        setJob((current) =>
-          current === pending ? { ...pending, state: 'error', message: 'The plan could not start.', error: messageOf(error) } : current,
-        )
-      }
-    }
-
-    async function cancelJob() {
-      if (!job?.jobId || job.state !== 'running') return
-      try {
-        await call('cancelPlan', job.jobId)
-        setJob((current) => (current ? { ...current, message: 'Cancelling the plan…' } : current))
-      } catch (error) {
-        setJob((current) => (current ? { ...current, state: 'error', error: messageOf(error) } : current))
-      }
-    }
-
-    if (!snap) {
-      return h(
-        'div',
-        { className: 'tfv-root' },
-        h(
-          CenterMessage,
-          null,
-          snapStatus === 'error'
-            ? h(
-                React.Fragment,
-                null,
-                h('strong', null, 'Could not read this session workspace'),
-                h('div', { className: 'tfv-error' }, snapError),
-                h('button', { type: 'button', className: 'tfv-btn', onClick: () => setRefreshKey((value) => value + 1) }, 'Try again'),
-              )
-            : h(React.Fragment, null, h(Spinner), h('span', null, 'Reading the Terraform workspace…')),
-        ),
-      )
-    }
-
-    if (view.type === 'tf') {
-      return h(
-        'div',
-        { className: 'tfv-root' },
-        h(TfPage, {
-          state: tfState,
-          onBack: goHome,
-          onRetry: () => void openTf(tfState.path || '', tfState.targetLine || 1),
-        }),
-      )
-    }
-
-    if (view.type === 'plan') {
-      if (planState.status === 'loading') {
-        return h(
-          'div',
-          { className: 'tfv-root' },
-          h(
-            'div',
-            { className: 'tfv-page' },
-            h(PageBar, { title: baseName(planState.path || 'plan'), sub: 'Reading the plan…', onBack: goHome }),
-            h(CenterMessage, null, h(Spinner), h('span', null, 'Reading the plan. A missing Terraform version may be downloaded first.')),
-          ),
-        )
-      }
-      if (planState.status === 'error') {
-        return h(
-          'div',
-          { className: 'tfv-root' },
-          h(
-            'div',
-            { className: 'tfv-page' },
-            h(PageBar, { title: baseName(planState.path || 'plan'), sub: 'Terraform plan', onBack: goHome }),
-            h(
-              CenterMessage,
-              null,
-              h('strong', null, 'Could not read this plan'),
-              h('div', { className: 'tfv-error' }, planState.error),
-              h('button', { type: 'button', className: 'tfv-btn', onClick: () => void openPlan(planState.path) }, 'Try again'),
-            ),
-          ),
-        )
-      }
-      if (planState.status === 'ready') {
-        return h(
-          'div',
-          { className: 'tfv-root' },
-          h(PlanView, {
-            key: planState.info.id,
-            info: planState.info,
-            snapshot: snap,
-            call,
-            sessionId,
-            onBack: goHome,
-            onOpenTf: (path, line) => void openTf(path, line),
-            onReload: planState.path ? () => void openPlan(planState.path) : undefined,
-            onComparePlan: (info, path) => void compareWith(info, path),
+    const wrapCompartment = new Compartment()
+    wrapRef.current = wrapCompartment
+    const view = new EditorView({
+      state: EditorState.create({
+        doc: value,
+        extensions: [
+          lineNumbers(),
+          highlightActiveLine(),
+          drawSelection(),
+          dropCursor(),
+          history(),
+          bracketMatching(),
+          closeBrackets(),
+          autocompletion({ override: [hclCompletions] }),
+          indentUnit.of('  '),
+          EditorState.tabSize.of(2),
+          hclLanguage,
+          syntaxHighlighting(hclHighlightStyle),
+          hclEditorTheme,
+          search({ top: true }),
+          wrapCompartment.of(wrap ? EditorView.lineWrapping : []),
+          EditorView.contentAttributes.of({ 'aria-label': 'Edit Terraform HCL' }),
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) onChangeRef.current(update.state.doc.toString())
           }),
-        )
-      }
-    }
-
-    if (view.type === 'compare' && planState.status === 'ready') {
-      return h(
-        'div',
-        { className: 'tfv-root' },
-        h(CompareView, {
-          planInfo: planState.info,
-          compareState,
-          onBackToPlan: () => setView({ type: 'plan' }),
-          onBackHome: goHome,
-          onRetry: () => void compareWith(planState.info, compareState.bPath),
-        }),
-      )
-    }
-
-    return h(
-      'div',
-      { className: 'tfv-root' },
-      h(HomeView, {
-        snap,
-        snapStatus,
-        snapError,
-        onRefresh: () => setRefreshKey((value) => value + 1),
-        onOpenTf: (path) => void openTf(path),
-        onOpenPlan: (path) => void openPlan(path),
-        runChoice,
-        onSelectRunModule: (dir) => {
-          if (job?.state === 'running') return
-          setRunChoice(dir)
-          setVarFile('')
-          setJob(null)
-        },
-        varFile,
-        setVarFile,
-        job,
-        onRun: (moduleDir, chosenVarFile) => void beginPlan(moduleDir, chosenVarFile),
-        onCancelJob: () => void cancelJob(),
-        onCloseRun: () => {
-          setRunChoice(null)
-          setVarFile('')
-          setJob(null)
-        },
+          keymap.of([
+            { key: 'Mod-s', run: () => { onSaveRef.current(view.state.doc.toString()); return true } },
+            ...closeBracketsKeymap,
+            ...completionKeymap,
+            ...defaultKeymap,
+            ...historyKeymap,
+            ...searchKeymap,
+            indentWithTab,
+          ]),
+        ],
       }),
-    )
-  }
+      parent: hostRef.current,
+    })
+    viewRef.current = view
+    view.focus()
+    return () => {
+      view.destroy()
+      viewRef.current = null
+      wrapRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    const current = view.state.doc.toString()
+    if (current !== value) view.dispatch({ changes: { from: 0, to: current.length, insert: value } })
+  }, [value])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (view && wrapRef.current) {
+      view.dispatch({
+        effects: wrapRef.current.reconfigure(wrap ? EditorView.lineWrapping : []),
+      })
+    }
+  }, [wrap])
+
+  return h('div', { className: 'tfv-code-editor', ref: hostRef })
 }
 
 function useFormattedHcl(sourceText, call, retryKey) {
@@ -1775,16 +1321,18 @@ function useFormattedHcl(sourceText, call, retryKey) {
 }
 
 function HclDocPreview(props) {
-  const { call, ctx } = props
+  const { call } = props
   const addressInfo = useMemo(() => parseFileAddress(props.resourceAddress), [props.resourceAddress])
   const sessionId = addressInfo?.sessionId || props.sessionId || ''
   const filePath = addressInfo?.path || ''
   const [sourceText, setSourceText] = useState(() => decodePreviewContent(props.content))
   const [retryKey, setRetryKey] = useState(0)
   const [notice, setNotice] = useState('')
-  const [job, setJob] = useState(null)
-  const [runInfo, setRunInfo] = useState(null)
-  const [runNotice, setRunNotice] = useState('')
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [initialDraft, setInitialDraft] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [draftFormatting, setDraftFormatting] = useState(false)
   const codeRef = useRef(null)
   const hasContent = props.content?.kind === 'bytes' || props.content?.kind === 'text'
 
@@ -1793,151 +1341,77 @@ function HclDocPreview(props) {
     setSourceText((previous) => (previous === next ? previous : next))
   }, [props.content])
 
-  const fmt = useFormattedHcl(sourceText, props.call, retryKey)
-  const displayText = fmt.status === 'formatted' ? fmt.text : sourceText
-  const statusLine =
+  const fmt = useFormattedHcl(sourceText, call, retryKey)
+  const formattedText = fmt.status === 'formatted' ? fmt.text : sourceText
+  const dirty = editing && draft !== initialDraft
+  const formatStatus =
     fmt.status === 'formatting'
       ? 'Formatting with Terraform…'
       : fmt.status === 'formatted'
-        ? `Formatted with Terraform${fmt.version ? ' v' + fmt.version : ''} · read-only`
+        ? `Formatted with Terraform${fmt.version ? ' v' + fmt.version : ''}`
         : fmt.status === 'error'
           ? 'Terraform fmt failed · showing the source unformatted'
-          : 'Read-only'
+          : ''
+  const statusLine = editing
+    ? dirty
+      ? 'Editing · unsaved changes'
+      : 'Editing · Save writes to disk'
+    : formatStatus
+  const canEdit = hasContent && Boolean(sessionId && filePath)
+  const saveDisabled = saving || !dirty
 
   useEffect(() => {
     if (!hasContent) return undefined
     props.scrollportRef?.(codeRef.current)
     return () => props.scrollportRef?.(null)
-  }, [hasContent, runInfo])
+  }, [hasContent, editing])
 
-  useEffect(() => {
-    if (!job?.jobId || job.state !== 'running') return undefined
-    let cancelled = false
-    let timer
-    const jobId = job.jobId
-    const tick = async () => {
-      try {
-        const next = await call('planJob', jobId)
-        if (cancelled) return
-        if (next.state === 'running') {
-          setJob((current) => (current && current.jobId === next.id ? next : current))
-          timer = setTimeout(tick, 700)
-          return
-        }
-        setJob((current) => (current && current.jobId === next.id ? next : current))
-        if (next.state === 'done' && next.result?.info) {
-          setRunInfo(next.result.info)
-          setJob(null)
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setJob((current) =>
-            current && current.jobId === jobId
-              ? { ...current, state: 'error', message: 'The plan job could not be checked.', error: messageOf(error) }
-              : current,
-          )
-        }
-      }
-    }
-    timer = setTimeout(tick, 350)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
-  }, [job?.jobId, job?.state, call])
+  function startEditing() {
+    const value = (fmt.status === 'formatted' ? fmt.text : sourceText).replace(/\r\n?/g, '\n')
+    setDraft(value)
+    setInitialDraft(value)
+    setNotice('')
+    setEditing(true)
+  }
 
-  async function beginPlan() {
-    if (job?.state === 'running') return
-    if (!sessionId || !filePath) {
-      setRunNotice('This preview could not resolve the file within the session.')
-      return
-    }
-    setRunNotice('')
-    setRunInfo(null)
-    const pending = { state: 'running', jobId: null, message: 'Preparing the plan…', log: [] }
-    setJob(pending)
+  function cancelEditing() {
+    setEditing(false)
+    setDraft('')
+    setInitialDraft('')
+    setNotice('')
+  }
+
+  async function saveDraft(text = draft) {
+    const nextText = typeof text === 'string' ? text : draft
+    if (saving || !editing || nextText === initialDraft) return
+    setSaving(true)
+    setNotice('')
     try {
-      const workspace = await call('workspace', sessionId)
-      const root = String(workspace.root || '')
-        .replaceAll('\\', '/')
-        .replace(/\/$/, '')
-        .toLowerCase()
-      let relativePath = String(filePath).replaceAll('\\', '/')
-      if (relativePath.startsWith('/') && /^\/[A-Za-z]:\//.test(relativePath)) relativePath = relativePath.slice(1)
-      if (relativePath.toLowerCase().startsWith(root + '/')) relativePath = relativePath.slice(root.length + 1)
-      const moduleDir = relativePath.includes('/') ? relativePath.slice(0, relativePath.lastIndexOf('/')) : '.'
-      const module =
-        workspace.modules?.find((item) => item.dir === moduleDir) ||
-        workspace.modules?.find((item) => item.dir.toLowerCase() === moduleDir.toLowerCase())
-      if (!module) throw new Error('This file is not inside a Terraform module folder in this workspace.')
-      const started = await call('startPlan', sessionId, module.dir, '')
-      setJob((current) =>
-        current === pending
-          ? { ...pending, ...started, state: started.state || 'running', message: started.message || pending.message }
-          : current,
-      )
+      await call('saveTf', sessionId, filePath, nextText)
+      setSourceText(nextText)
+      setEditing(false)
+      setDraft('')
+      setInitialDraft('')
+      setRetryKey((value) => value + 1)
     } catch (error) {
-      setJob((current) =>
-        current === pending ? { ...pending, state: 'error', message: 'The plan could not start.', error: messageOf(error) } : current,
-      )
+      setNotice(messageOf(error))
+    } finally {
+      setSaving(false)
     }
   }
 
-  async function cancelPlanJob() {
-    if (!job?.jobId || job.state !== 'running') return
+  async function formatDraft() {
+    if (draftFormatting) return
+    setDraftFormatting(true)
+    setNotice('')
     try {
-      await call('cancelPlan', job.jobId)
-      setJob((current) => (current ? { ...current, message: 'Cancelling the plan…' } : current))
+      const answer = await call('formatHcl', draft)
+      setDraft((answer?.text ?? draft).replace(/\r\n?/g, '\n'))
     } catch (error) {
-      setJob((current) => (current ? { ...current, state: 'error', error: messageOf(error) } : current))
+      setNotice(`Could not format the draft: ${messageOf(error)}`)
+    } finally {
+      setDraftFormatting(false)
     }
-  }
-
-  function backToSource() {
-    if (runInfo?.id) call('closePlan', runInfo.id).catch(() => {})
-    setRunInfo(null)
-    setJob(null)
-    setRunNotice('')
-  }
-
-  function openHclBlock(relativePath, line) {
-    const right = ctx?.get?.('sidebarRight')
-    if (!right || typeof right.openResource !== 'function') return
-    try {
-      right.openResource(fileAddress(sessionId, relativePath), { params: { line } })
-    } catch {
-      // the current preview stays usable if the tab service refuses the open
-    }
-  }
-
-  if (runInfo) {
-    return h(
-      'div',
-      { className: 'tfv-root tfv-doc' },
-      h(
-        'div',
-        { className: 'tfv-docbar' },
-        h(TerraformLogo, { size: 17 }),
-        h(
-          'div',
-          { className: 'tfv-docbar-main' },
-          h('div', { className: 'tfv-docbar-title' }, 'Terraform plan'),
-          h('div', { className: 'tfv-docbar-sub', title: runInfo.summary }, `${runInfo.rows?.length ?? 0} resources · ${runInfo.summary}`),
-        ),
-        h('button', { type: 'button', className: 'tfv-btn small', onClick: backToSource }, 'Back to HCL'),
-      ),
-      h(PlanView, {
-        info: runInfo,
-        snapshot: null,
-        call,
-        sessionId,
-        onBack: undefined,
-        onOpenTf: openHclBlock,
-        onReload: undefined,
-        onComparePlan: () => {},
-        hideBar: true,
-      }),
-    )
   }
 
   return h(
@@ -1953,66 +1427,45 @@ function HclDocPreview(props) {
         h('div', { className: 'tfv-docbar-title' }, 'Terraform HCL'),
         h('div', { className: 'tfv-docbar-sub' }, statusLine),
       ),
-      fmt.status === 'formatting' ? h(Spinner) : null,
-      fmt.status === 'formatted'
+      !editing && fmt.status === 'formatting' ? h(Spinner) : null,
+      !editing && fmt.status === 'formatted'
         ? h('span', { className: 'tfv-docbar-badge' }, 'formatted')
         : null,
-      hasContent
+      !editing && hasContent
+        ? h(CopyButton, { getText: () => formattedText, label: 'Copy', onError: setNotice })
+        : null,
+      !editing && canEdit
+        ? h('button', { type: 'button', className: 'tfv-btn small', onClick: startEditing }, 'Edit')
+        : null,
+      editing
         ? h(
-            'button',
-            {
-              type: 'button',
-              className: 'tfv-btn small',
-              disabled: job?.state === 'running' || !sessionId || !filePath,
-              title: "Run terraform plan in this file's module",
-              onClick: () => void beginPlan(),
-            },
-            job?.state === 'running' ? 'Planning…' : 'Run plan',
+            React.Fragment,
+            null,
+            h('button', { type: 'button', className: 'tfv-btn small', disabled: saving, onClick: cancelEditing }, 'Cancel'),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'tfv-btn small',
+                disabled: draftFormatting || saving,
+                onClick: () => void formatDraft(),
+              },
+              draftFormatting ? 'Formatting…' : 'Format',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'tfv-btn small main',
+                disabled: saveDisabled,
+                onClick: () => void saveDraft(),
+              },
+              saving ? 'Saving…' : 'Save',
+            ),
           )
         : null,
-      hasContent ? h(CopyButton, { getText: () => displayText, label: 'Copy', onError: setNotice }) : null,
     ),
-    runNotice ? h('div', { className: 'tfv-doc-notice tfv-callout error' }, runNotice) : null,
-    job
-      ? h(
-          'div',
-          { className: 'tfv-doc-run tfv-run' },
-          h(
-            'div',
-            { className: 'tfv-job-msg', role: 'status' },
-            job.state === 'running' ? h(Spinner) : null,
-            h('span', { className: job.state === 'error' ? 'tfv-error' : '' }, job.message || 'Working…'),
-          ),
-          job.error ? h('div', { className: 'tfv-error' }, job.error) : null,
-          job.log?.length
-            ? h(
-                'details',
-                { open: job.state === 'error' },
-                h('summary', { className: 'tfv-smallcaps' }, `Log (${job.log.length})`),
-                h('pre', { className: 'tfv-log' }, job.log.join('\n')),
-              )
-            : null,
-          h(
-            'div',
-            { className: 'tfv-run-actions' },
-            job.state === 'running'
-              ? h('button', { type: 'button', className: 'tfv-btn', onClick: () => void cancelPlanJob() }, 'Cancel')
-              : h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'tfv-btn small',
-                    onClick: () => {
-                      setJob(null)
-                      setRunNotice('')
-                    },
-                  },
-                  'Close',
-                ),
-          ),
-        )
-      : null,
-    fmt.status === 'error'
+    fmt.status === 'error' && !editing
       ? h(
           'div',
           { className: 'tfv-doc-notice tfv-callout warn' },
@@ -2027,17 +1480,24 @@ function HclDocPreview(props) {
     notice ? h('div', { className: 'tfv-doc-notice tfv-callout error' }, notice) : null,
     !hasContent
       ? h(CenterMessage, null, h(Spinner), h('span', null, 'Reading the Terraform file…'))
-      : h(
-          'div',
-          {
-            ref: codeRef,
-            className: `tfv-code-area tfv-doc-scroll${props.wrap ? ' tfv-wrap' : ''}`,
-            tabIndex: 0,
-            role: 'region',
-            'aria-label': 'Formatted Terraform source',
-          },
-          h(CodeLines, { text: displayText, language: 'hcl' }),
-        ),
+      : editing
+        ? h(HclEditor, {
+            value: draft,
+            wrap: props.wrap,
+            onChange: setDraft,
+            onSave: (text) => void saveDraft(text),
+          })
+        : h(
+            'div',
+            {
+              ref: codeRef,
+              className: `tfv-code-area tfv-doc-scroll${props.wrap ? ' tfv-wrap' : ''}`,
+              tabIndex: 0,
+              role: 'region',
+              'aria-label': 'Formatted Terraform source',
+            },
+            h(CodeLines, { text: formattedText, language: 'hcl' }),
+          ),
   )
 }
 

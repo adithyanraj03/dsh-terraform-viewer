@@ -21,3 +21,9 @@ this npm package.
 The small Terraform mark used in preview headers is the path published in
 [Simple Icons](https://github.com/simple-icons/simple-icons), which is released
 under CC0 1.0. The Terraform name and logo remain trademarks of HashiCorp.
+
+## CodeMirror and Lezer
+
+The edit mode bundles CodeMirror 6 (`@codemirror/*`) and `@lezer/highlight`,
+MIT-licensed by Marijn Haverbeke and other contributors. Their license text is
+at [`vendor/codemirror/LICENSE`](vendor/codemirror/LICENSE).

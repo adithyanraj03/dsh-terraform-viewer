@@ -1,7 +1,7 @@
 {
   "name": "dsh-terraform-viewer",
   "version": "0.1.0",
-  "description": "Formatted Terraform file previews for the dsh Files tab: HCL for .tf/.tfvars, .tfplan overview and code modes, comparison, and inline plan runs with an automatically managed Terraform binary.",
+  "description": "Formatted, editable Terraform previews for the dsh Files tab: HCL for .tf/.tfvars, .tfplan overview and code modes, comparison, and managed Terraform and OpenTofu runtimes.",
   "icon": "assets/icon.png",
   "type": "module",
   "main": "./src/index.js",
@@ -16,10 +16,12 @@
     "src",
     "lib",
     "vendor/terraform-plan-viewer",
+    "vendor/codemirror",
     "cordis.patch.yml",
     "dsh.plugin.json",
     "locale/*.json",
     "assets/icon.png",
+    "assets/banner-*.png",
     "assets/preview-*.png",
     "README.md",
     "LICENSE",
@@ -75,5 +77,14 @@
   "devDependencies": {
     "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.4",
     "esbuild": "^0.28.2"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@lezer/highlight": "^1.2.5"
   }
 }

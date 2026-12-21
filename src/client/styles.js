@@ -212,5 +212,7 @@ export const CSS = `
 .tfv-wrap .tfv-code-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tfv-tab-title { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 .tfv-tab-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tfv-code-editor { flex: 1 1 auto; min-height: 0; overflow: hidden; background: color-mix(in srgb, currentColor 2.5%, transparent); }
+.tfv-code-editor .cm-editor { height: 100%; }
 @media (prefers-reduced-motion: reduce) { .tfv-spinner { animation: none; } }
 `

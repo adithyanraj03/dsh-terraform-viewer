@@ -2,7 +2,7 @@
 // candidates, module folders and the small amount of HCL structure needed to
 // show an outline and jump from a plan resource to its source block.
 
-import { access, readdir, readFile, stat } from 'node:fs/promises'
+import { access, lstat, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { modulePath, parseResourceAddress, splitAddress } from '../lib/plan-core.js'
 
@@ -184,6 +184,32 @@ export async function readTf(root, relativePath) {
   if (st.size > MAX_TF_BYTES) throw new Error(`the .tf file is ${Math.round(st.size / 1024 / 1024)} MB; the limit is 4 MB`)
   const text = await readFile(absolute, 'utf8')
   return { path: toPosix(relativePath), text, outline: outlineHcl(text) }
+}
+
+/** Write an edited HCL-family source file back to the workspace. Explicit user action only. */
+export async function saveTf(root, relativePath, text) {
+  if (typeof text !== 'string') throw new Error('the edited text must be a string')
+  if (text.length > MAX_TF_BYTES) throw new Error('the edited file is too large to save here')
+  const absolute = resolveInRoot(root, relativePath)
+  if (!/\.(?:tf|tofu|tfvars)$/i.test(absolute)) {
+    throw new Error('only .tf, .tofu and .tfvars files can be edited here')
+  }
+  const info = await lstat(absolute)
+  if (!info.isFile() || info.isSymbolicLink()) throw new Error('this path is not a regular file in the workspace')
+  const realRoot = await realpath(root)
+  const realFile = await realpath(absolute)
+  const within = relative(realRoot, realFile)
+  if (!within || within.startsWith('..') || isAbsolute(within)) throw new Error('path is outside the workspace')
+
+  const original = (await readFile(absolute)).toString('utf8')
+  let output = text
+  if (original.startsWith('\uFEFF') && !output.startsWith('\uFEFF')) output = '\uFEFF' + output
+  if (original.includes('\r\n') && !output.includes('\r\n') && output.includes('\n')) {
+    output = output.replace(/\n/g, '\r\n')
+  }
+  if (Buffer.byteLength(output, 'utf8') > MAX_TF_BYTES) throw new Error('the edited file is too large to save here')
+  await writeFile(absolute, output, 'utf8')
+  return { path: toPosix(relativePath), bytes: Buffer.byteLength(output, 'utf8'), lines: output.split(/\r?\n/).length }
 }
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

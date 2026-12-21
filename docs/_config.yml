@@ -1,0 +1,13 @@
+# GitHub Pages configuration for the dsh-graft-style project site.
+# Settings → Pages → Deploy from a branch → main → /docs.
+title: dsh-terraform-viewer
+description: >-
+  A DeepSeek Harness plugin for formatted, editable Terraform HCL and
+  .tfplan previews in the Files tab.
+theme: jekyll-theme-cayman
+
+show_downloads: false
+
+exclude:
+  - Gemfile
+  - Gemfile.lock

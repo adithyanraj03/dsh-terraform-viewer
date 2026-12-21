@@ -24,6 +24,10 @@ class TerraformViewerRemote extends TypertRemoteService {
     return this.service.readTf(sessionId, path)
   }
 
+  saveTf(sessionId, path, text) {
+    return this.service.saveTf(sessionId, path, text)
+  }
+
   readPlan(sessionId, path) {
     return this.service.readPlan(sessionId, path)
   }
@@ -101,6 +105,7 @@ function markRemoteMethod(prototype, method) {
 for (const method of [
   'workspace',
   'readTf',
+  'saveTf',
   'readPlan',
   'detail',
   'outputs',
