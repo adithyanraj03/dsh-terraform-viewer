@@ -1,0 +1,17 @@
+# dsh-terraform-viewer bundle patch: mount the host half. The right-sidebar tab
+# is the browser half, mounted by the `dsh.client` entry in package.json.
+#
+# `name` MUST be the package name: the loader imports this exact specifier.
+# Config (all optional):
+#   terraformPath        explicit terraform executable; overrides auto-selection
+#   tofuPath             explicit tofu executable for OpenTofu binary plans
+#   terraformVersion     version used for new plans (default 1.17.3)
+#   autoInstall          false: never download Terraform automatically
+#   autoInit             false: never run `terraform init` before a plan
+#   planArgs             extra `plan` arguments, e.g. ["-var-file=prod.tfvars"]
+#   dataDir              where managed Terraform releases are kept
+#   showTimeoutMs        60 s by default
+#   planTimeoutMs        15 min by default
+- insert:
+    - id: dsh-terraform-viewer
+      name: 'dsh-terraform-viewer'

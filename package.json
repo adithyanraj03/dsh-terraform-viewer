@@ -1,0 +1,78 @@
+{
+  "name": "dsh-terraform-viewer",
+  "version": "0.1.0",
+  "description": "Formatted Terraform file previews for the dsh Files tab: HCL for .tf/.tfvars, .tfplan overview and code modes, comparison, and inline plan runs with an automatically managed Terraform binary.",
+  "icon": "assets/icon.png",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "src",
+    "lib",
+    "vendor/terraform-plan-viewer",
+    "cordis.patch.yml",
+    "dsh.plugin.json",
+    "locale/*.json",
+    "assets/icon.png",
+    "assets/preview-*.png",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "screenshots.json",
+    "package.json"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-sidebar-documentpreview",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ],
+      "external": []
+    }
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.3.0-rc.4"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "deepseek-harness",
+    "terraform",
+    "tfplan",
+    "hcl",
+    "plan-viewer"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adithyanraj03/dsh-terraform-viewer.git"
+  },
+  "homepage": "https://github.com/adithyanraj03/dsh-terraform-viewer",
+  "bugs": {
+    "url": "https://github.com/adithyanraj03/dsh-terraform-viewer/issues"
+  },
+  "author": "Adithya N Raj (adithyanraj03)",
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/dsh-typert-protocol": ">=0.1.0-rc.6"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.4",
+    "esbuild": "^0.28.2"
+  }
+}

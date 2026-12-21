@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Terraform viewer",
+    "description": "Formatted previews for Terraform .tf, .tfvars and .tfplan files in the Files tab, with an inline plan runner and managed Terraform binaries."
+  }
+}

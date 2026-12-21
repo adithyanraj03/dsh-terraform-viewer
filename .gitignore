@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# npm pack output
+*.tgz
+
+# Logs and local scratch
+*.log
+!test/fixtures/plan.log
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+
+# Local npm cache and test scratch
+.npm-cache/
+.testtmp/
+node-compile-cache/
+.play/
+
+# Local publishing notes — kept out of the public repo
+PUBLISHING.md
+MARKETPLACE.md
+.relnotes.md
+
+# Per-session generated state (not expected, but never commit it)
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.lock.hcl
